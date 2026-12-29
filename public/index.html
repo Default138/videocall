@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chamada</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="inicio">
+    <h1>Bora de call?</h1>
+    <p>Crie uma sala e mande o código para a outra pessoa.</p>
+    <button id="criar">Criar sala</button>
+    <p class="ou">ou, se você recebeu um código</p>
+    <div class="linha">
+      <input id="codigo" placeholder="Ex.: K7M2QX" aria-label="Código da sala" maxlength="6" autocomplete="off">
+      <button id="entrar">Entrar</button>
+    </div>
+    <p id="erro" role="alert"></p>
+  </main>
+  <section id="chamada" hidden>
+    <video id="remoto" autoplay playsinline></video>
+    <video id="local" autoplay playsinline muted></video>
+    <header>Sala <strong id="numero"></strong> <button id="copiar">Copiar código</button></header>
+    <p id="status" role="status"></p>
+    <nav>
+      <button id="mic">Desligar microfone</button>
+      <button id="cam">Desligar câmera</button>
+      <button id="sair">Sair da chamada</button>
+    </nav>
+  </section>
+  <script src="app.js"></script>
+</body>
+</html>
