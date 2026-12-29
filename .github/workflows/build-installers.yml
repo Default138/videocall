@@ -1,0 +1,107 @@
+name: Gerar Instaladores (.exe e .apk)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Baixar codigo
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Instalar dependencias do wrapper
+        run: |
+          npm install --no-save electron@^33.0.0 electron-builder@^25.1.8
+
+      - name: Gerar instalador .exe
+        run: |
+          npx electron-builder --win --x64 \
+            --config.appId=com.default138.videocall \
+            --config.productName=VideoCall \
+            --config.win.target=nsis
+
+      - name: Salvar instalador .exe nos Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Instalador-Windows-EXE
+          path: dist/*.exe
+
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar codigo
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Configurar Java 17 para Android
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar dependencias e criar projeto Android
+        run: |
+          npm install --no-save @capacitor/core@^6.0.0 @capacitor/cli@^6.0.0 @capacitor/android@^6.0.0
+          mkdir -p public
+          if [ ! -f public/index.html ]; then echo "<html><body>Carregando...</body></html>" > public/index.html; fi
+          if [ ! -d android ]; then npx cap add android; fi
+          npx cap sync android
+
+      - name: Injetar permissoes de Camera e Microfone no Android
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "android.permission.CAMERA" "$MANIFEST"; then
+            sed -i 's/<application/<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <application/' "$MANIFEST"
+          fi
+          MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java" | head -n 1)
+          if [ -n "$MAIN_ACT" ]; then
+            cat << 'EOF' > "$MAIN_ACT"
+          package com.default138.videocall;
+          import android.os.Bundle;
+          import android.webkit.PermissionRequest;
+          import android.webkit.WebChromeClient;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  this.bridge.getWebView().setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onPermissionRequest(final PermissionRequest request) {
+                          request.grant(request.getResources());
+                      }
+                  });
+              }
+          }
+          EOF
+          fi
+
+      - name: Compilar APK
+        working-directory: android
+        run: ./gradlew assembleDebug
+
+      - name: Salvar APK nos Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Instalador-Android-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
