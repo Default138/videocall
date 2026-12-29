@@ -1,0 +1,9 @@
+{
+  "appId": "com.default138.videocall",
+  "appName": "VideoCall",
+  "webDir": "public",
+  "server": {
+    "url": "https://videocall-c4ok.onrender.com",
+    "cleartext": false
+  }
+}
