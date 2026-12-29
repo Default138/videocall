@@ -2,6 +2,12 @@ name: Gerar Instaladores (.exe e .apk)
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versao da Release (ex: v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+        type: string
   push:
     tags:
       - 'v*'
@@ -21,30 +27,38 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Preparar projeto Desktop e gerar .exe
+      - name: Preparar projeto Desktop com icone e gerar .exe
         shell: bash
         run: |
           mkdir -p desktop-build
           cp electron-main.js desktop-build/electron-main.js
-          cat << 'EOF' > desktop-build/package.json
-          {
-            "name": "videocall",
-            "version": "1.0.0",
-            "description": "VideoCall Desktop",
-            "author": "Default138",
-            "main": "electron-main.js",
-            "build": {
-              "appId": "com.default138.videocall",
-              "productName": "VideoCall",
-              "directories": {
-                "output": "dist"
-              },
-              "win": {
-                "target": "nsis"
+          node -e '
+            const fs = require("fs");
+            const hasIcon = fs.existsSync("icon.png");
+            if (hasIcon) fs.copyFileSync("icon.png", "desktop-build/icon.png");
+            const pkg = {
+              name: "videocall",
+              version: "1.0.0",
+              description: "VideoCall Desktop",
+              author: "Default138",
+              main: "electron-main.js",
+              build: {
+                appId: "com.default138.videocall",
+                productName: "VideoCall",
+                directories: { output: "dist" },
+                win: {
+                  target: "nsis",
+                  artifactName: "VideoCall-Setup.exe",
+                  ...(hasIcon ? { icon: "icon.png" } : {})
+                },
+                nsis: {
+                  oneClick: false,
+                  allowToChangeInstallationDirectory: true
+                }
               }
-            }
-          }
-          EOF
+            };
+            fs.writeFileSync("desktop-build/package.json", JSON.stringify(pkg, null, 2));
+          '
           cd desktop-build
           npm install --save-dev electron@^33.0.0 electron-builder@^25.1.8
           npx electron-builder --win --x64
@@ -88,6 +102,22 @@ jobs:
           if [ ! -f public/index.html ]; then echo "<html><body>Carregando...</body></html>" > public/index.html; fi
           if [ ! -d android ]; then npx cap add android; fi
           npx cap sync android
+
+      - name: Aplicar icone personalizado no Android
+        if: hashFiles('icon.png') != ''
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+          CMD=$(command -v magick || command -v convert)
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          declare -A SIZES=( ["mdpi"]=48 ["hdpi"]=72 ["xhdpi"]=96 ["xxhdpi"]=144 ["xxxhdpi"]=192 )
+          for DENSITY in "${!SIZES[@]}"; do
+            SIZE=${SIZES[$DENSITY]}
+            DIR="android/app/src/main/res/mipmap-${DENSITY}"
+            mkdir -p "$DIR"
+            "$CMD" icon.png -resize "${SIZE}x${SIZE}^" -gravity center -extent "${SIZE}x${SIZE}" "$DIR/ic_launcher.png"
+            cp "$DIR/ic_launcher.png" "$DIR/ic_launcher_round.png"
+            cp "$DIR/ic_launcher.png" "$DIR/ic_launcher_foreground.png"
+          done
 
       - name: Injetar permissoes de Camera e Microfone no Android
         run: |
@@ -154,3 +184,33 @@ jobs:
         with:
           name: Instalador-Android-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
+
+  publish-release:
+    needs: [build-windows-exe, build-android-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar instaladores gerados
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Organizar arquivos para Release
+        run: |
+          mkdir -p release-assets
+          EXE_FILE=$(find artifacts/Instalador-Windows-EXE -name "*.exe" | head -n 1)
+          APK_FILE=$(find artifacts/Instalador-Android-APK -name "*.apk" | head -n 1)
+          cp "$EXE_FILE" release-assets/VideoCall-Setup.exe
+          cp "$APK_FILE" release-assets/VideoCall.apk
+
+      - name: Publicar na aba Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version || github.ref_name }}
+          name: VideoCall ${{ inputs.version || github.ref_name }}
+          body: |
+            ## Downloads do VideoCall
+            - **Windows (PC):** Baixe e execute `VideoCall-Setup.exe`
+            - **Android (Celular):** Baixe e instale `VideoCall.apk`
+          files: |
+            release-assets/VideoCall-Setup.exe
+            release-assets/VideoCall.apk
