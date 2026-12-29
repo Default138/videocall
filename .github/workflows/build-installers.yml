@@ -22,15 +22,28 @@ jobs:
           node-version: '20'
 
       - name: Instalar dependencias do wrapper
-        run: |
-          npm install --no-save electron@^33.0.0 electron-builder@^25.1.8
+        run: npm install --no-save electron@^33.0.0 electron-builder@^25.1.8
 
       - name: Gerar instalador .exe
+        shell: pwsh
         run: |
-          npx electron-builder --win --x64 \
-            --config.appId=com.default138.videocall \
-            --config.productName=VideoCall \
-            --config.win.target=nsis
+          @'
+          {
+            "appId": "com.default138.videocall",
+            "productName": "VideoCall",
+            "directories": {
+              "output": "dist"
+            },
+            "files": [
+              "electron-main.js",
+              "package.json"
+            ],
+            "win": {
+              "target": "nsis"
+            }
+          }
+          '@ | Set-Content -Path electron-builder.json -Encoding utf8
+          npx electron-builder --win --x64 --config electron-builder.json
 
       - name: Salvar instalador .exe nos Artifacts
         uses: actions/upload-artifact@v4
@@ -40,6 +53,9 @@ jobs:
 
   build-android-apk:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Baixar codigo
         uses: actions/checkout@v4
@@ -55,8 +71,11 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Configurar Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Preparar licencas e SDK do Android
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Instalar dependencias e criar projeto Android
         run: |
