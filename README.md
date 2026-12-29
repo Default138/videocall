@@ -13,4 +13,3 @@ Abra http://localhost:3000 em duas abas e entre com o mesmo código. Use fones o
 - [x] Chamada entre duas abas
 - [x] Servidor online (PC e celular em redes diferentes, com TURN)
 - [ ] Empacotar .exe (Electron) e .apk (Capacitor)
-- [ ] Compartilhar tela do PC
