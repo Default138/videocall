@@ -1,16 +1,20 @@
 const $ = (id) => document.getElementById(id);
 const config = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+const modoAndroid = /Android/i.test(navigator.userAgent);
 let ws, pc, stream, tela;
 
-const status = (texto) => { $('status').textContent = texto; };
-const enviar = (msg) => ws.send(JSON.stringify(msg));
+document.body.classList.toggle('android-app', modoAndroid);
+
+const setStatus = (texto) => { $('status').textContent = texto; };
+const enviar = (msg) => {
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+};
 
 function emChamada(sim) {
   $('inicio').hidden = sim;
   $('chamada').hidden = !sim;
 }
 
-// sem letras e números que se confundem (0/O, 1/I)
 function gerarCodigo() {
   const letras = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   return Array.from(crypto.getRandomValues(new Uint8Array(6)), (n) => letras[n % letras.length]).join('');
@@ -25,13 +29,12 @@ function fecharPar() {
 function criarPar() {
   fecharPar();
   pc = new RTCPeerConnection(config);
-  // se a tela estiver sendo compartilhada, ela vai no lugar da câmera
   stream.getTracks().forEach((t) => pc.addTrack(t.kind === 'video' && tela ? tela : t, stream));
   pc.ontrack = (e) => { $('remoto').srcObject = e.streams[0]; };
   pc.onicecandidate = (e) => e.candidate && enviar({ type: 'ice', candidate: e.candidate });
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'connected') status('');
-    if (pc.connectionState === 'failed') status('Não conectou. Saia e entre de novo.');
+    if (pc?.connectionState === 'connected') setStatus('');
+    if (pc?.connectionState === 'failed') setStatus('Não conectou. Saia e entre de novo.');
   };
 }
 
@@ -51,19 +54,24 @@ async function tratar(msg) {
     await pc?.addIceCandidate(msg.candidate);
   } else if (msg.type === 'saiu') {
     fecharPar();
-    status('A outra pessoa saiu. Aguardando...');
+    setStatus('A outra pessoa saiu. Aguardando...');
   } else if (msg.type === 'cheia') {
     sair('Essa sala já tem duas pessoas.');
   }
 }
 
 function sair(texto = 'Você saiu da chamada.') {
-  if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  if (ws) {
+    ws.onclose = null;
+    ws.close();
+    ws = null;
+  }
   fecharPar();
   pararTela();
   stream?.getTracks().forEach((t) => t.stop());
   stream = null;
   $('local').srcObject = null;
+  fecharMenus();
   emChamada(false);
   $('erro').textContent = texto;
 }
@@ -82,109 +90,347 @@ async function entrar(sala) {
   } finally {
     $('criar').disabled = $('entrar').disabled = false;
   }
+
   $('numero').textContent = sala;
   $('copiar').textContent = 'Copiar código';
-  $('mic').classList.remove('desligado');
-  $('cam').classList.remove('desligado');
   $('local').srcObject = stream;
-  prepararBotoes();
-  $('mic').textContent = 'Desligar microfone';
-  $('cam').textContent = 'Desligar câmera';
-  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
-  let fila = Promise.resolve(); // trata as mensagens uma de cada vez, em ordem
-  ws.onopen = () => { enviar({ type: 'entrar', sala }); emChamada(true); status('Aguardando a outra pessoa...'); };
-  ws.onmessage = (e) => { fila = fila.then(() => tratar(JSON.parse(e.data))).catch(console.error); };
+  atualizarBotao($('mic'), stream.getAudioTracks()[0]?.enabled, 'microfone');
+  atualizarBotao($('cam'), stream.getVideoTracks()[0]?.enabled, 'câmera');
+  await prepararBotoes();
+
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host);
+  let fila = Promise.resolve();
+  ws.onopen = () => {
+    enviar({ type: 'entrar', sala });
+    emChamada(true);
+    setStatus('Aguardando a outra pessoa...');
+  };
+  ws.onmessage = (e) => {
+    fila = fila.then(() => tratar(JSON.parse(e.data))).catch((erro) => {
+      console.error(erro);
+      setStatus('Ocorreu um erro na conexão da chamada.');
+    });
+  };
   ws.onclose = () => sair('Conexão com o servidor perdida.');
-};
+}
+
+function atualizarBotao(botao, ligado, nome) {
+  if (!botao || ligado === undefined) return;
+  botao.classList.toggle('desligado', !ligado);
+  botao.textContent = (ligado ? 'Desligar ' : 'Ligar ') + nome;
+}
 
 function alternar(botao, faixa, nome) {
+  if (!faixa) return;
   faixa.enabled = !faixa.enabled;
-  botao.classList.toggle('desligado', !faixa.enabled);
-  botao.textContent = `${faixa.enabled ? 'Desligar' : 'Ligar'} ${nome}`;
+  atualizarBotao(botao, faixa.enabled, nome);
 }
-$('mic').onclick = () => alternar($('mic'), stream.getAudioTracks()[0], 'microfone');
-$('cam').onclick = () => alternar($('cam'), stream.getVideoTracks()[0], 'câmera');
+
+$('mic').onclick = () => alternar($('mic'), stream?.getAudioTracks()[0], 'microfone');
+$('cam').onclick = () => alternar($('cam'), stream?.getVideoTracks()[0], 'câmera');
 $('sair').onclick = () => sair();
 
 $('criar').onclick = () => entrar(gerarCodigo());
 $('entrar').onclick = () => {
   const sala = $('codigo').value.trim().toUpperCase();
-  if (sala.length !== 6) { $('erro').textContent = 'O código tem 6 caracteres.'; return; }
+  if (sala.length !== 6) {
+    $('erro').textContent = 'O código tem 6 caracteres.';
+    return;
+  }
   entrar(sala);
 };
 $('codigo').onkeydown = (e) => { if (e.key === 'Enter') $('entrar').click(); };
 $('copiar').onclick = async () => {
-  await navigator.clipboard.writeText($('numero').textContent);
-  $('copiar').textContent = 'Copiado!';
+  try {
+    await navigator.clipboard.writeText($('numero').textContent);
+    $('copiar').textContent = 'Copiado!';
+  } catch {
+    setStatus('Não foi possível copiar o código.');
+  }
 };
 
-const enviarVideo = (faixa) => pc?.getSenders().find((s) => s.track?.kind === 'video')?.replaceTrack(faixa);
+function fecharMenus() {
+  for (const [botaoId, painelId] of [['mic-menu-toggle', 'mic-menu'], ['cam-menu-toggle', 'cam-menu']]) {
+    const botao = $(botaoId);
+    const painel = $(painelId);
+    if (!botao || !painel) continue;
+    painel.hidden = true;
+    botao.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function configurarMenu(botaoId, painelId) {
+  const botao = $(botaoId);
+  const painel = $(painelId);
+  botao.onclick = (evento) => {
+    evento.stopPropagation();
+    const abrir = painel.hidden;
+    fecharMenus();
+    painel.hidden = !abrir;
+    botao.setAttribute('aria-expanded', String(abrir));
+  };
+}
+
+configurarMenu('mic-menu-toggle', 'mic-menu');
+configurarMenu('cam-menu-toggle', 'cam-menu');
+document.addEventListener('click', (evento) => {
+  if (!evento.target.closest('.device-control')) fecharMenus();
+});
+
+function preencherDispositivos(select, dispositivos, prefixo, selecionado) {
+  const valorAnterior = select.value || selecionado;
+  select.replaceChildren();
+  dispositivos.forEach((dispositivo, indice) => {
+    const opcao = document.createElement('option');
+    opcao.value = dispositivo.deviceId;
+    opcao.textContent = dispositivo.label || (prefixo + ' ' + (indice + 1));
+    select.appendChild(opcao);
+  });
+  if (valorAnterior && dispositivos.some((d) => d.deviceId === valorAnterior)) {
+    select.value = valorAnterior;
+  } else if (selecionado && dispositivos.some((d) => d.deviceId === selecionado)) {
+    select.value = selecionado;
+  }
+}
+
+async function atualizarDispositivos() {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  try {
+    const dispositivos = await navigator.mediaDevices.enumerateDevices();
+    const microfones = dispositivos.filter((d) => d.kind === 'audioinput');
+    const cameras = dispositivos.filter((d) => d.kind === 'videoinput');
+    const microfoneAtual = stream?.getAudioTracks()[0]?.getSettings().deviceId;
+    const cameraAtual = stream?.getVideoTracks()[0]?.getSettings().deviceId;
+
+    preencherDispositivos($('mic-select'), microfones, 'Microfone', microfoneAtual);
+    preencherDispositivos($('cam-select'), cameras, 'Câmera', cameraAtual);
+
+    $('mic-menu-toggle').hidden = modoAndroid || microfones.length < 2;
+    $('cam-menu-toggle').hidden = modoAndroid || cameras.length < 2;
+    $('trocar').hidden = !modoAndroid || cameras.length < 2;
+    if (modoAndroid) fecharMenus();
+  } catch (erro) {
+    console.warn('Não foi possível listar os dispositivos de mídia:', erro);
+  }
+}
+
+let observandoDispositivos = false;
 
 async function prepararBotoes() {
-  const cameras = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
-  $('trocar').hidden = cameras.length < 2;
-  // o navegador do celular não compartilha a tela
-  $('tela').hidden = !navigator.mediaDevices.getDisplayMedia || /Android|iPhone|iPad/i.test(navigator.userAgent);
+  $('tela').hidden = !navigator.mediaDevices.getDisplayMedia || modoAndroid;
+  await atualizarDispositivos();
+  if (!observandoDispositivos && navigator.mediaDevices.addEventListener) {
+    navigator.mediaDevices.addEventListener('devicechange', atualizarDispositivos);
+    observandoDispositivos = true;
+  }
   espelhar();
 }
 
-// só a câmera frontal/webcam aparece espelhada
 function espelhar() {
   const lado = stream?.getVideoTracks()[0]?.getSettings().facingMode;
   $('local').style.transform = lado === 'environment' ? 'none' : '';
 }
 
-async function proximaCamera() {
-  const atual = stream.getVideoTracks()[0];
-  const { deviceId, facingMode } = atual.getSettings();
-  let escolha;
-  if (facingMode) { // celular: alterna frontal e traseira
-    escolha = { facingMode: { exact: facingMode === 'user' ? 'environment' : 'user' } };
-  } else { // PC: passa para a próxima da lista
-    const cameras = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
-    const i = cameras.findIndex((c) => c.deviceId === deviceId);
-    escolha = { deviceId: { exact: cameras[(i + 1) % cameras.length].deviceId } };
+async function abrirCamera(video) {
+  const captura = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+  const faixa = captura.getVideoTracks()[0];
+  if (!faixa) throw new Error('A câmera não retornou uma faixa de vídeo.');
+  return faixa;
+}
+
+async function substituirCamera(nova) {
+  const antiga = stream?.getVideoTracks()[0];
+  if (!stream || !nova) {
+    nova?.stop();
+    return;
   }
-  const abrir = async (video) => (await navigator.mediaDevices.getUserMedia({ video })).getVideoTracks()[0];
-  atual.stop(); // muitos celulares não abrem duas câmeras ao mesmo tempo
-  let nova;
+
+  nova.enabled = antiga ? antiga.enabled : true;
   try {
-    nova = await abrir({ ...escolha, width: { ideal: 1280 }, height: { ideal: 720 } });
-  } catch {
-    $('status').textContent = 'Não consegui abrir a outra câmera.';
-    nova = await abrir({ deviceId });
+    // Durante o compartilhamento, a faixa enviada continua sendo a tela.
+    // A câmera local é atualizada para voltar a ela quando o compartilhamento terminar.
+    if (!tela) {
+      const emissor = pc?.getSenders().find((s) => s.track?.kind === 'video');
+      if (emissor) await emissor.replaceTrack(nova);
+    }
+  } catch (erro) {
+    nova.stop();
+    throw erro;
   }
-  if (!stream) return nova.stop(); // saiu da chamada durante a troca
-  nova.enabled = atual.enabled;
-  stream.removeTrack(atual);
+
+  if (antiga) {
+    stream.removeTrack(antiga);
+    antiga.stop();
+  }
   stream.addTrack(nova);
   $('local').srcObject = stream;
-  if (!tela) await enviarVideo(nova);
+  atualizarBotao($('cam'), nova.enabled, 'câmera');
   espelhar();
 }
 
-function pararTela() {
-  if (!tela) return;
-  tela.stop();
-  tela = null;
-  $('tela').textContent = 'Compartilhar tela';
-  enviarVideo(stream.getVideoTracks()[0]);
+async function trocarCameraPorDispositivo(deviceId) {
+  const atual = stream?.getVideoTracks()[0];
+  if (!deviceId || !atual || deviceId === atual.getSettings().deviceId) return;
+  const nova = await abrirCamera({
+    deviceId: { exact: deviceId },
+    width: { ideal: 1280 },
+    height: { ideal: 720 },
+    frameRate: { max: 30 }
+  });
+  await substituirCamera(nova);
+  await atualizarDispositivos();
+  setStatus('');
+}
+
+async function trocarMicrofonePorDispositivo(deviceId) {
+  const atual = stream?.getAudioTracks()[0];
+  if (!deviceId || !atual || deviceId === atual.getSettings().deviceId) return;
+
+  const captura = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      deviceId: { exact: deviceId },
+      echoCancellation: true,
+      noiseSuppression: true
+    },
+    video: false
+  });
+  const nova = captura.getAudioTracks()[0];
+  if (!nova) throw new Error('O dispositivo não retornou áudio.');
+  nova.enabled = atual.enabled;
+
+  try {
+    const emissor = pc?.getSenders().find((s) => s.track === atual);
+    if (emissor) await emissor.replaceTrack(nova);
+  } catch (erro) {
+    nova.stop();
+    throw erro;
+  }
+
+  stream.removeTrack(atual);
+  stream.addTrack(nova);
+  atual.stop();
+  atualizarBotao($('mic'), nova.enabled, 'microfone');
+  await atualizarDispositivos();
+  setStatus('');
+}
+
+$('cam-select').onchange = async () => {
+  const deviceId = $('cam-select').value;
+  fecharMenus();
+  try {
+    await trocarCameraPorDispositivo(deviceId);
+  } catch (erro) {
+    console.error(erro);
+    setStatus('Não consegui abrir essa câmera. A câmera atual foi mantida.');
+    await atualizarDispositivos();
+  }
+};
+
+$('mic-select').onchange = async () => {
+  const deviceId = $('mic-select').value;
+  fecharMenus();
+  try {
+    await trocarMicrofonePorDispositivo(deviceId);
+  } catch (erro) {
+    console.error(erro);
+    setStatus('Não consegui abrir esse microfone. O microfone atual foi mantido.');
+    await atualizarDispositivos();
+  }
+};
+
+async function proximaCamera() {
+  const atual = stream?.getVideoTracks()[0];
+  if (!atual) return;
+
+  const configuracaoAtual = atual.getSettings();
+  const idAtual = configuracaoAtual.deviceId;
+  const ladoAtual = configuracaoAtual.facingMode;
+  const proximoLado = ladoAtual === 'environment' ? 'user' : 'environment';
+  const ligada = atual.enabled;
+  const abrir = () => abrirCamera({
+    facingMode: { exact: proximoLado },
+    width: { ideal: 1280 },
+    height: { ideal: 720 }
+  });
+
+  let nova;
+  try {
+    // Primeiro tenta abrir a outra câmera sem interromper a atual.
+    nova = await abrir();
+  } catch {
+    // Alguns aparelhos Android não permitem duas câmeras abertas ao mesmo tempo.
+    atual.stop();
+    try {
+      nova = await abrir();
+    } catch {
+      // Se a troca falhar, tenta restaurar a câmera anterior.
+      try {
+        const restaurada = await abrirCamera(idAtual ? { deviceId: { exact: idAtual } } : {
+          facingMode: { ideal: ladoAtual || 'user' }
+        });
+        restaurada.enabled = ligada;
+        await substituirCamera(restaurada);
+      } catch {
+        setStatus('Não consegui trocar a câmera nem reabrir a câmera anterior. Verifique a permissão da câmera.');
+      }
+      return;
+    }
+  }
+
+  nova.enabled = ligada;
+  await substituirCamera(nova);
+  await atualizarDispositivos();
+  setStatus('');
 }
 
 $('trocar').onclick = async () => {
   $('trocar').disabled = true;
-  try { await proximaCamera(); } finally { $('trocar').disabled = false; }
+  try {
+    await proximaCamera();
+  } finally {
+    $('trocar').disabled = false;
+  }
 };
+
+async function enviarVideo(faixa) {
+  const emissor = pc?.getSenders().find((s) => s.track?.kind === 'video');
+  if (emissor) await emissor.replaceTrack(faixa || null);
+}
+
+async function pararTela() {
+  if (!tela) return;
+  const compartilhada = tela;
+  tela = null;
+  compartilhada.onended = null;
+  compartilhada.stop();
+  $('tela').textContent = 'Compartilhar tela';
+  const camera = stream?.getVideoTracks()[0];
+  if (camera) {
+    try {
+      await enviarVideo(camera);
+    } catch (erro) {
+      console.warn('Não foi possível voltar para a câmera:', erro);
+    }
+  }
+}
 
 $('tela').onclick = async () => {
   if (tela) return pararTela();
   let captura;
   try {
     captura = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { max: 30 } } });
-  } catch { return; } // cancelou a escolha
+  } catch {
+    return;
+  }
   if (!stream) return captura.getTracks().forEach((t) => t.stop());
-  tela = captura.getVideoTracks()[0];
-  tela.onended = pararTela; // botão "parar de compartilhar" do navegador
-  await enviarVideo(tela);
-  $('tela').textContent = 'Parar de compartilhar';
+  const novaTela = captura.getVideoTracks()[0];
+  try {
+    await enviarVideo(novaTela);
+    tela = novaTela;
+    tela.onended = pararTela;
+    $('tela').textContent = 'Parar de compartilhar';
+  } catch (erro) {
+    captura.getTracks().forEach((t) => t.stop());
+    setStatus('Não foi possível iniciar o compartilhamento de tela.');
+  }
 };
